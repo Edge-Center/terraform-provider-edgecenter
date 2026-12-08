@@ -239,6 +239,45 @@ func (_m *ResourcesService) Update(_a0 context.Context, _a1 int64, _a2 *edgecent
 	return r0, r1, r2
 }
 
+// UpdateSSL provides a mock function with given fields: _a0, _a1, _a2
+func (_m *ResourcesService) UpdateSSL(_a0 context.Context, _a1 int64, _a2 *edgecenterprotection_go.ResourceSSLUpdateRequest) (*edgecenterprotection_go.Resource, *edgecenterprotection_go.Response, error) {
+	ret := _m.Called(_a0, _a1, _a2)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateSSL")
+	}
+
+	var r0 *edgecenterprotection_go.Resource
+	var r1 *edgecenterprotection_go.Response
+	var r2 error
+	if rf, ok := ret.Get(0).(func(context.Context, int64, *edgecenterprotection_go.ResourceSSLUpdateRequest) (*edgecenterprotection_go.Resource, *edgecenterprotection_go.Response, error)); ok {
+		return rf(_a0, _a1, _a2)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, int64, *edgecenterprotection_go.ResourceSSLUpdateRequest) *edgecenterprotection_go.Resource); ok {
+		r0 = rf(_a0, _a1, _a2)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*edgecenterprotection_go.Resource)
+		}
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, int64, *edgecenterprotection_go.ResourceSSLUpdateRequest) *edgecenterprotection_go.Response); ok {
+		r1 = rf(_a0, _a1, _a2)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(*edgecenterprotection_go.Response)
+		}
+	}
+
+	if rf, ok := ret.Get(2).(func(context.Context, int64, *edgecenterprotection_go.ResourceSSLUpdateRequest) error); ok {
+		r2 = rf(_a0, _a1, _a2)
+	} else {
+		r2 = ret.Error(2)
+	}
+
+	return r0, r1, r2
+}
+
 // ValidateResourceCreate provides a mock function with given fields: _a0
 func (_m *ResourcesService) ValidateResourceCreate(_a0 edgecenterprotection_go.ResourceCreateRequest) error {
 	ret := _m.Called(_a0)

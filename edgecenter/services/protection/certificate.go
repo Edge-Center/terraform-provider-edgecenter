@@ -2,7 +2,6 @@ package protection
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"strconv"
@@ -86,19 +85,7 @@ func resourceProtectionResourceCertificateCreateOrUpdate(ctx context.Context, d 
 		return diag.FromErr(err)
 	}
 
-	result, _, err := client.Resources.Get(ctx, id)
-	if err != nil {
-		return diag.FromErr(err)
-	}
-
-	jreq, err := json.Marshal(result)
-	if err != nil {
-		return diag.FromErr(err)
-	}
-
-	var req protectionSDK.ResourceUpdateRequest
-
-	json.Unmarshal(jreq, &req)
+	var req protectionSDK.ResourceSSLUpdateRequest
 
 	sslType := d.Get(ProtectionCertificateSchemaSSLType).(string)
 	req.SSLType = &sslType
@@ -119,13 +106,13 @@ func resourceProtectionResourceCertificateCreateOrUpdate(ctx context.Context, d 
 		}
 	}
 
-	_, _, err = client.Resources.Update(ctx, id, &req)
+	_, _, err = client.Resources.UpdateSSL(ctx, id, &req)
 	if err != nil {
 		return diag.FromErr(err)
 	}
 
 	d.SetId(resourceID)
-	resourceProtectionResourceCertificateRead(ctx, d, m)
+	readProtectionResourceCertificate(ctx, d, m, false)
 
 	log.Printf("[DEBUG] Finish setting certificate for DDoS protection resource (id=%s)\n", resourceID)
 
@@ -133,6 +120,10 @@ func resourceProtectionResourceCertificateCreateOrUpdate(ctx context.Context, d 
 }
 
 func resourceProtectionResourceCertificateRead(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
+	return readProtectionResourceCertificate(ctx, d, m, true)
+}
+
+func readProtectionResourceCertificate(ctx context.Context, d *schema.ResourceData, m interface{}, dropMissing bool) diag.Diagnostics {
 	resourceID := d.Id()
 	log.Printf("[DEBUG] Start reading DDoS protection resource certificate type (id=%s)\n", resourceID)
 	config := m.(*edgecenter.Config)
@@ -146,6 +137,13 @@ func resourceProtectionResourceCertificateRead(ctx context.Context, d *schema.Re
 	result, _, err := client.Resources.Get(ctx, id)
 	if err != nil {
 		return diag.FromErr(err)
+	}
+
+	if dropMissing && (result.SSLType == nil || *result.SSLType == "") && result.SSLExpire == 0 {
+		log.Printf("[WARN] DDoS protection resource %s has no certificate, removing it from state", resourceID)
+		d.SetId("")
+
+		return nil
 	}
 
 	d.Set(ProtectionCertificateSchemaResource, resourceID)
@@ -169,25 +167,9 @@ func resourceProtectionResourceCertificateDelete(ctx context.Context, d *schema.
 		return diag.FromErr(err)
 	}
 
-	result, _, err := client.Resources.Get(ctx, id)
-	if err != nil {
-		return diag.FromErr(err)
-	}
+	var req protectionSDK.ResourceSSLUpdateRequest
 
-	jreq, err := json.Marshal(result)
-	if err != nil {
-		return diag.FromErr(err)
-	}
-
-	var req protectionSDK.ResourceUpdateRequest
-
-	json.Unmarshal(jreq, &req)
-
-	req.SSLType = nil
-	req.SSLCert = nil
-	req.SSLKey = nil
-
-	_, _, err = client.Resources.Update(ctx, id, &req)
+	_, _, err = client.Resources.UpdateSSL(ctx, id, &req)
 	if err != nil {
 		return diag.FromErr(err)
 	}
