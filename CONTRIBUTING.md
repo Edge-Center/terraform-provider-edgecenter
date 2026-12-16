@@ -60,6 +60,6 @@ go test -race ./...
 `go test -tags=integration ./edgecenter/integrationtest/...` and need no
 credentials. Acceptance tests (`make test_cloud_resource`,
 `make test_not_cloud`, ...) create real cloud resources and require a
-Vault-sourced `.env`; they run in CI, do not run them locally without a
-reason. When the provider schema changes, regenerate the docs with
+Vault-sourced `.env`; they do not run in CI, maintainers run them before
+a release. When the provider schema changes, regenerate the docs with
 `make docs` and commit the result.

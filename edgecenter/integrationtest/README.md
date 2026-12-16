@@ -478,10 +478,6 @@ interfaces (`ResellerImageV2Service`, `ResellerNetworksService`) come from
 
 - `MockedReseller` mocks exactly the two services reseller uses. `MockedCloud` carries
   twenty, and `MockCleanup` asserts expectations on all of them.
-- the mocks then sit under a path the `reseller` paths-filter owns rather than under a
-  shared one, which is what the per-service CI split needs. Today that changes nothing at
-  runtime: `integration-tests` is ungated and runs the whole directory on every PR, and
-  the `reseller-tests` job the filter gates runs the acceptance tests, not these.
 
 ```go
 mc := resellermock.NewMockedReseller()

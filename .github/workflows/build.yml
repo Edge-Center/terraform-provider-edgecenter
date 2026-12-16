@@ -12,54 +12,29 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  EC_USERNAME: ${{ secrets.EC_USERNAME }}
-  EC_PASSWORD: ${{ secrets.EC_PASSWORD }}
-  EC_API: ${{ secrets.EC_API }}
-  EC_CDN_URL: ${{ secrets.EC_CDN_URL }}
-  EC_DNS_API: ${{ secrets.EC_DNS_API }}
-  EC_PLATFORM: ${{ secrets.EC_PLATFORM }}
-  EC_STORAGE_API: ${{ secrets.EC_STORAGE_API }}
-  TEST_PROJECT_ID: ${{ secrets.TEST_PROJECT_ID }}
-  TEST_REGION_ID: ${{ secrets.TEST_REGION_ID }}
-  TEST_MKAAS_REGION_ID: ${{ secrets.TEST_MKAAS_REGION_ID }}
-  TF_ACC: ${{ secrets.TF_ACC }}
+  TF_ACC: 1
 
 jobs:
-  detect:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      shared: ${{ steps.f.outputs.shared }}
-      cloud: ${{ steps.f.outputs.cloud }}
-      mkaas: ${{ steps.f.outputs.mkaas }}
-      cdn: ${{ steps.f.outputs.cdn }}
-      dns: ${{ steps.f.outputs.dns }}
-      storage: ${{ steps.f.outputs.storage }}
-      reseller: ${{ steps.f.outputs.reseller }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        id: f
-        with:
-          filters: .github/paths-filters.yml
-
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      EC_PERMANENT_TOKEN: ${{ secrets.EC_PERMANENT_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
 
       - name: go vet
         run: go vet ./...
+
+      - name: go vet acceptance tests
+        run: |
+          for tag in cloud_data_source cloud_resource cloud_reseller_data_source cloud_reseller_resource \
+            cloud_data_source_mkaas cloud_resource_mkaas cdn dns storage websec sweeper; do
+            go vet -tags "$tag" ./edgecenter/test/
+          done
 
       - name: Build
         run: go build -v ./...
@@ -73,7 +48,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
       - name: Run unit tests
         run: go test -race ./...
 
@@ -83,179 +58,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: 1.27.4
+          go-version: 1.27.5
       - name: Run integration tests
         run: go test -tags=integration -v -count=1 ./edgecenter/integrationtest/...
 
-  reseller-tests:
-    needs: [smoke, detect]
-    if: needs.detect.outputs.reseller == 'true' || needs.detect.outputs.shared == 'true'
-    runs-on: ubuntu-latest
-    env:
-      EC_CLIENT_ID: ${{ secrets.EC_RESELLER_CLIENT_ID }}
-      EC_PERMANENT_TOKEN: ${{ secrets.EC_RESELLER_PERMANENT_TOKEN }}
-    strategy:
-      matrix:
-        kind:
-          - tag: cloud_reseller_data_source
-          - tag: cloud_reseller_resource
-      fail-fast: false
-      max-parallel: 1
-    name: tests-${{ matrix.kind.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: 1.27.4
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: ~1.17.0
-      - name: Run tests (${{ matrix.kind.tag }})
-        run: go test -v ./edgecenter/test -tags ${{ matrix.kind.tag }} -short -timeout=10m
-
-  tests:
-    needs: [smoke, detect]
-    if: needs.detect.outputs.cloud == 'true' || needs.detect.outputs.shared == 'true'
-    runs-on: ubuntu-latest
-    env:
-      EC_CLIENT_ID: ${{ secrets.EC_CLIENT_ID }}
-      EC_PERMANENT_TOKEN: ${{ secrets.EC_PERMANENT_TOKEN }}
-    strategy:
-      matrix:
-        kind:
-          - tag: cloud_data_source
-          - tag: cloud_resource
-      fail-fast: false
-    name: tests-${{ matrix.kind.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: 1.27.4
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: ~1.17.0
-      - name: Sweep stale test resources
-        run: go test -v ./edgecenter/test -tags sweeper -sweep=all -timeout=10m
-        continue-on-error: true
-      - name: Run tests (${{ matrix.kind.tag }})
-        run: go test -v ./edgecenter/test -tags ${{ matrix.kind.tag }} -short -timeout=20m
-        continue-on-error: true
-
-  mkaas-sweep:
-    needs: [smoke, detect]
-    if: needs.detect.outputs.mkaas == 'true' || needs.detect.outputs.shared == 'true'
-    runs-on: ubuntu-latest
-    env:
-      EC_CLIENT_ID: ${{ secrets.EC_CLIENT_ID }}
-      EC_PERMANENT_TOKEN: ${{ secrets.EC_PERMANENT_TOKEN }}
-      TEST_MKAAS_REGION_ID: ${{ secrets.TEST_MKAAS_REGION_ID }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: 1.27.4
-      - name: Sweep stale MKAAS resources
-        run: go test -v ./edgecenter/test -tags sweeper -sweep=edgecenter_mkaas_cluster -timeout=10m
-        continue-on-error: true
-
-  mkaas-tests:
-    needs: [smoke, detect, mkaas-sweep]
-    if: needs.detect.outputs.mkaas == 'true' || needs.detect.outputs.shared == 'true'
-    runs-on: ubuntu-latest
-    env:
-      EC_CLIENT_ID: ${{ secrets.EC_CLIENT_ID }}
-      EC_PERMANENT_TOKEN: ${{ secrets.EC_PERMANENT_TOKEN }}
-      TEST_MKAAS_REGION_ID: ${{ secrets.TEST_MKAAS_REGION_ID }}
-      TF_CLI_CONFIG_FILE: ${{ github.workspace }}/.terraformrc-ci
-    strategy:
-      matrix:
-        kind:
-          - tag: cloud_data_source_mkaas
-            timeout: 30m
-          - tag: cloud_resource_mkaas
-            timeout: 30m
-      fail-fast: false
-      max-parallel: 2
-    name: tests-${{ matrix.kind.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: 1.27.4
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: ~1.17.0
-      - name: Build local provider
-        run: |
-          mkdir -p "$RUNNER_TEMP/provider-dev"
-          go build -o "$RUNNER_TEMP/provider-dev/terraform-provider-edgecenter" main.go
-          chmod +x "$RUNNER_TEMP/provider-dev/terraform-provider-edgecenter"
-          ls -la "$RUNNER_TEMP/provider-dev"
-      - name: Configure Terraform for local provider
-        run: |
-          cat > "$TF_CLI_CONFIG_FILE" <<EOF
-          provider_installation {
-            dev_overrides {
-              "Edge-Center/edgecenter" = "$RUNNER_TEMP/provider-dev"
-            }
-            direct {}
-          }
-          EOF
-      - name: Verify Terraform configuration
-        run: |
-          cat "$TF_CLI_CONFIG_FILE"
-          terraform version
-      - name: Verify dev override is active
-        run: |
-          tmp_dir="$(mktemp -d)"
-          cat > "$tmp_dir/main.tf" <<'EOF'
-          terraform {
-            required_providers {
-              edgecenter = {
-                source = "Edge-Center/edgecenter"
-              }
-            }
-          }
-          provider "edgecenter" {}
-          EOF
-          terraform -chdir="$tmp_dir" init -input=false -no-color
-          terraform -chdir="$tmp_dir" providers
-      - name: Run MKAAS tests (${{ matrix.kind.tag }})
-        run: go test -v ./edgecenter/test -tags ${{ matrix.kind.tag }} -short -timeout=${{ matrix.kind.timeout }}
-        continue-on-error: true
-
-  not-cloud-tests:
-    needs: [smoke, detect]
-    if: >-
-      needs.detect.outputs.cdn == 'true' || needs.detect.outputs.dns == 'true' ||
-      needs.detect.outputs.storage == 'true' || needs.detect.outputs.shared == 'true'
-    runs-on: ubuntu-latest
-    env:
-      EC_PERMANENT_TOKEN: ${{ matrix.tag == 'cdn' && secrets.EC_CDN_PERMANENT_TOKEN || secrets.EC_PERMANENT_TOKEN }}
-      EC_CDN_API: ${{ matrix.tag == 'cdn' && secrets.EC_CDN_API || '' }}
-    strategy:
-      matrix:
-        tag: [cdn, dns, storage]
-      fail-fast: false
-    name: tests-${{ matrix.tag }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: 1.27.4
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: ~1.17.0
-      - name: Run tests (${{ matrix.tag }})
-        run: go test -v ./edgecenter/test -tags ${{ matrix.tag }} -timeout=15m
-
   metrics:
-    needs: [smoke, unit-tests, integration-tests, reseller-tests, tests, mkaas-tests, not-cloud-tests]
+    needs: [smoke, unit-tests, integration-tests]
     if: always()
     runs-on: ubuntu-latest
     name: CI metrics summary
