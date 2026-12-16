@@ -196,7 +196,7 @@ and the tool readme in [cmd/v2migrate](cmd/v2migrate/README.md).
 Testing
 ------------------
 ### Remote 
-Tests are run with provided secrets envs in the GitHub repository.
+Unit and integration tests run in GitHub Actions on every pull request. Acceptance tests do not run there.
 ### Local 
 For testing cloud data sources
 ```bash
