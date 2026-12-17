@@ -62,74 +62,41 @@ func certParent() *protectionSDK.Resource {
 	}
 }
 
-func certWireBody(t *testing.T, ssl map[string]interface{}) string {
+func requireSentBody(t *testing.T, want map[string]interface{}, sent *protectionSDK.ResourceSSLUpdateRequest) {
 	t.Helper()
 
-	body := map[string]interface{}{
-		"active":                       true,
-		"feature_multiple_origins":     true,
-		"feature_wildcard_aliases":     true,
-		"is_redirect_to_https_enabled": true,
-		"service_https2http":           1,
-		"service_iphash":               1,
-		"service_geoip_mode":           2,
-		"service_geoip_list":           "RU,DE",
-		"service_wwwredir":             1,
-		"tls_enabled":                  []string{"1.2", "1.3"},
-		"is_waf_enabled":               true,
-	}
-	for key, value := range ssl {
-		body[key] = value
-	}
+	require.NotNil(t, sent)
 
-	raw, err := json.Marshal(body)
+	wantBody, err := json.Marshal(want)
 	require.NoError(t, err)
 
-	return string(raw)
+	body, err := json.Marshal(sent)
+	require.NoError(t, err)
+
+	require.JSONEq(t, string(wantBody), string(body))
 }
 
 func certCreateCase() support.ResourceCase[*protectionmock.MockedProtection] {
 	mc := protectionmock.NewMockedProtection()
 
-	var sent *protectionSDK.ResourceUpdateRequest
+	var sent *protectionSDK.ResourceSSLUpdateRequest
 
-	mc.Resources.On("Get", mock.Anything, resourceID).Return(certParent(), nil, nil)
-	mc.Resources.On("Update", mock.Anything, resourceID, mock.Anything).
-		Run(func(args mock.Arguments) { sent = args.Get(2).(*protectionSDK.ResourceUpdateRequest) }).
+	mc.Resources.On("UpdateSSL", mock.Anything, resourceID, mock.Anything).
+		Run(func(args mock.Arguments) { sent = args.Get(2).(*protectionSDK.ResourceSSLUpdateRequest) }).
 		Return(certParent(), nil, nil)
+	mc.Resources.On("Get", mock.Anything, resourceID).Return(certParent(), nil, nil)
 
 	return support.ResourceCase[*protectionmock.MockedProtection]{
-		Name:      "create carries every parent setting forward and adds the certificate material",
+		Name:      "create sends the certificate type and material and none of the parent settings",
 		Op:        support.OpApply,
 		Prepare:   func() *protectionmock.MockedProtection { return mc },
 		NewConfig: certCustomConfig(),
 		Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, _ *protectionmock.MockedProtection) {
 			support.RequireNoDiags(t, diags)
 
-			require.NotNil(t, sent)
-			require.True(t, sent.Active)
-			require.True(t, sent.WAF)
-			require.True(t, sent.RedirectToHTTPS)
-			require.True(t, sent.MultipleOrigins)
-			require.True(t, sent.WidlcardAliases)
-			require.Equal(t, byte(1), sent.HTTPS2HTTP)
-			require.Equal(t, byte(1), sent.IPHash)
-			require.Equal(t, byte(2), sent.GeoIPMode)
-			require.Equal(t, "RU,DE", sent.GeoIPList)
-			require.Equal(t, byte(1), sent.WWWRedir)
-			require.Equal(t, []string{"1.2", "1.3"}, sent.TLSEnabled)
-
-			require.NotNil(t, sent.SSLType)
-			require.Equal(t, "custom", *sent.SSLType)
-			body, err := json.Marshal(sent)
-			require.NoError(t, err)
-			require.JSONEq(t, certWireBody(t, map[string]interface{}{
+			requireSentBody(t, map[string]interface{}{
 				"ssl_type": "custom", "service_ssl_crt": certBody, "service_ssl_key": certKey,
-			}), string(body))
-			require.NotNil(t, sent.SSLCert)
-			require.Equal(t, certBody, *sent.SSLCert)
-			require.NotNil(t, sent.SSLKey)
-			require.Equal(t, certKey, *sent.SSLKey)
+			}, sent)
 
 			support.RequireStateID(t, state, resourceIDStr)
 			support.RequireStateAttrs(t, state, map[string]string{
@@ -144,17 +111,17 @@ func certCreateCase() support.ResourceCase[*protectionmock.MockedProtection] {
 func certCreateLetsEncryptCase() support.ResourceCase[*protectionmock.MockedProtection] {
 	mc := protectionmock.NewMockedProtection()
 
-	var sent *protectionSDK.ResourceUpdateRequest
+	var sent *protectionSDK.ResourceSSLUpdateRequest
 
 	parent := certParent()
 	parent.SSLType = ptr("le")
 	parent.SSLStatus = "in_progress"
 	parent.SSLExpire = 0
 
-	mc.Resources.On("Get", mock.Anything, resourceID).Return(parent, nil, nil)
-	mc.Resources.On("Update", mock.Anything, resourceID, mock.Anything).
-		Run(func(args mock.Arguments) { sent = args.Get(2).(*protectionSDK.ResourceUpdateRequest) }).
+	mc.Resources.On("UpdateSSL", mock.Anything, resourceID, mock.Anything).
+		Run(func(args mock.Arguments) { sent = args.Get(2).(*protectionSDK.ResourceSSLUpdateRequest) }).
 		Return(parent, nil, nil)
+	mc.Resources.On("Get", mock.Anything, resourceID).Return(parent, nil, nil)
 
 	return support.ResourceCase[*protectionmock.MockedProtection]{
 		Name:      "an acme certificate is requested without any certificate material and apply returns before issuance finishes",
@@ -164,14 +131,7 @@ func certCreateLetsEncryptCase() support.ResourceCase[*protectionmock.MockedProt
 		Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, _ *protectionmock.MockedProtection) {
 			support.RequireNoDiags(t, diags)
 
-			require.NotNil(t, sent)
-			require.NotNil(t, sent.SSLType)
-			require.Equal(t, "le", *sent.SSLType)
-			body, err := json.Marshal(sent)
-			require.NoError(t, err)
-			require.JSONEq(t, certWireBody(t, map[string]interface{}{"ssl_type": "le"}), string(body))
-			require.Nil(t, sent.SSLCert)
-			require.Nil(t, sent.SSLKey)
+			requireSentBody(t, map[string]interface{}{"ssl_type": "le"}, sent)
 
 			support.RequireStateAttrs(t, state, map[string]string{
 				protectionsvc.ProtectionCertificateSchemaSSLStatus: "in_progress",
@@ -183,15 +143,15 @@ func certCreateLetsEncryptCase() support.ResourceCase[*protectionmock.MockedProt
 func certCreateIgnoresMaterialForLetsEncryptCase() support.ResourceCase[*protectionmock.MockedProtection] {
 	mc := protectionmock.NewMockedProtection()
 
-	var sent *protectionSDK.ResourceUpdateRequest
+	var sent *protectionSDK.ResourceSSLUpdateRequest
 
 	parent := certParent()
 	parent.SSLType = ptr("le")
 
-	mc.Resources.On("Get", mock.Anything, resourceID).Return(parent, nil, nil)
-	mc.Resources.On("Update", mock.Anything, resourceID, mock.Anything).
-		Run(func(args mock.Arguments) { sent = args.Get(2).(*protectionSDK.ResourceUpdateRequest) }).
+	mc.Resources.On("UpdateSSL", mock.Anything, resourceID, mock.Anything).
+		Run(func(args mock.Arguments) { sent = args.Get(2).(*protectionSDK.ResourceSSLUpdateRequest) }).
 		Return(parent, nil, nil)
+	mc.Resources.On("Get", mock.Anything, resourceID).Return(parent, nil, nil)
 
 	config := certConfig("le")
 	config[protectionsvc.ProtectionCertificateSchemaSSLCrt] = certBody
@@ -216,8 +176,6 @@ func certCreateIgnoresMaterialForLetsEncryptCase() support.ResourceCase[*protect
 func certCreateMissingMaterialCase(name, drop, wantErr string) support.ResourceCase[*protectionmock.MockedProtection] {
 	mc := protectionmock.NewMockedProtection()
 
-	mc.Resources.On("Get", mock.Anything, resourceID).Return(certParent(), nil, nil)
-
 	config := certCustomConfig()
 	delete(config, drop)
 
@@ -229,27 +187,7 @@ func certCreateMissingMaterialCase(name, drop, wantErr string) support.ResourceC
 		Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, fake *protectionmock.MockedProtection) {
 			support.RequireOnlyErrorDiags(t, diags)
 			support.RequireErrorDiagContains(t, diags, wantErr)
-			fake.Resources.AssertNotCalled(t, "Update", mock.Anything, mock.Anything, mock.Anything)
-		},
-	}
-}
-
-func certCreateGetFailureCase() support.ResourceCase[*protectionmock.MockedProtection] {
-	mc := protectionmock.NewMockedProtection()
-
-	mc.Resources.On("Get", mock.Anything, resourceID).
-		Return(nil, nil, fmt.Errorf("api error: resource doesn't exist"))
-
-	return support.ResourceCase[*protectionmock.MockedProtection]{
-		Name:      "create surfaces the api error of the read that precedes the write",
-		Op:        support.OpApply,
-		Prepare:   func() *protectionmock.MockedProtection { return mc },
-		NewConfig: certCustomConfig(),
-		Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, fake *protectionmock.MockedProtection) {
-			support.RequireOnlyErrorDiags(t, diags)
-			support.RequireErrorDiagContains(t, diags, "resource doesn't exist")
-			require.Nil(t, state, "state must be nil when create fails")
-			fake.Resources.AssertNotCalled(t, "Update", mock.Anything, mock.Anything, mock.Anything)
+			fake.Resources.AssertNotCalled(t, "UpdateSSL", mock.Anything, mock.Anything, mock.Anything)
 		},
 	}
 }
@@ -257,8 +195,7 @@ func certCreateGetFailureCase() support.ResourceCase[*protectionmock.MockedProte
 func certCreateUpdateFailureCase() support.ResourceCase[*protectionmock.MockedProtection] {
 	mc := protectionmock.NewMockedProtection()
 
-	mc.Resources.On("Get", mock.Anything, resourceID).Return(certParent(), nil, nil)
-	mc.Resources.On("Update", mock.Anything, resourceID, mock.Anything).
+	mc.Resources.On("UpdateSSL", mock.Anything, resourceID, mock.Anything).
 		Return(nil, nil, fmt.Errorf("api error: certificate and key do not match"))
 
 	return support.ResourceCase[*protectionmock.MockedProtection]{
@@ -277,8 +214,7 @@ func certCreateUpdateFailureCase() support.ResourceCase[*protectionmock.MockedPr
 func certCreateReadFailureCase() support.ResourceCase[*protectionmock.MockedProtection] {
 	mc := protectionmock.NewMockedProtection()
 
-	mc.Resources.On("Get", mock.Anything, resourceID).Return(certParent(), nil, nil).Once()
-	mc.Resources.On("Update", mock.Anything, resourceID, mock.Anything).Return(certParent(), nil, nil)
+	mc.Resources.On("UpdateSSL", mock.Anything, resourceID, mock.Anything).Return(certParent(), nil, nil)
 	mc.Resources.On("Get", mock.Anything, resourceID).
 		Return(nil, nil, fmt.Errorf("api error: server unavailable"))
 
@@ -290,6 +226,55 @@ func certCreateReadFailureCase() support.ResourceCase[*protectionmock.MockedProt
 		Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, _ *protectionmock.MockedProtection) {
 			support.RequireNoDiags(t, diags)
 			support.RequireStateID(t, state, resourceIDStr)
+		},
+	}
+}
+
+func certCreateReadWithoutTypeCase() support.ResourceCase[*protectionmock.MockedProtection] {
+	mc := protectionmock.NewMockedProtection()
+
+	parent := certParent()
+	parent.SSLType = nil
+	parent.SSLStatus = ""
+	parent.SSLExpire = 0
+
+	mc.Resources.On("UpdateSSL", mock.Anything, resourceID, mock.Anything).Return(certParent(), nil, nil)
+	mc.Resources.On("Get", mock.Anything, resourceID).Return(parent, nil, nil)
+
+	return support.ResourceCase[*protectionmock.MockedProtection]{
+		Name:      "create keeps the id when the follow-up read reports no certificate",
+		Op:        support.OpApply,
+		Prepare:   func() *protectionmock.MockedProtection { return mc },
+		NewConfig: certCustomConfig(),
+		Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, _ *protectionmock.MockedProtection) {
+			support.RequireNoDiags(t, diags)
+			support.RequireStateID(t, state, resourceIDStr)
+		},
+	}
+}
+
+func certUpdateReadWithoutCertificateCase() support.ResourceCase[*protectionmock.MockedProtection] {
+	mc := protectionmock.NewMockedProtection()
+
+	parent := certParent()
+	parent.SSLType = nil
+	parent.SSLStatus = ""
+	parent.SSLExpire = 0
+
+	mc.Resources.On("UpdateSSL", mock.Anything, resourceID, mock.Anything).Return(certParent(), nil, nil)
+	mc.Resources.On("Get", mock.Anything, resourceID).Return(parent, nil, nil)
+
+	return support.ResourceCase[*protectionmock.MockedProtection]{
+		Name:         "update keeps the id when the follow-up read reports no certificate",
+		Op:           support.OpApply,
+		Prepare:      func() *protectionmock.MockedProtection { return mc },
+		CurrentID:    resourceIDStr,
+		CurrentState: certCustomConfig(),
+		NewConfig:    certConfig("le"),
+		Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, fake *protectionmock.MockedProtection) {
+			support.RequireNoDiags(t, diags)
+			support.RequireStateID(t, state, resourceIDStr)
+			fake.Resources.AssertCalled(t, "UpdateSSL", mock.Anything, resourceID, mock.Anything)
 		},
 	}
 }
@@ -339,18 +324,39 @@ func certReadKeepsMaterialFromStateCase() support.ResourceCase[*protectionmock.M
 	}
 }
 
-func certReadNullTypeCase() support.ResourceCase[*protectionmock.MockedProtection] {
+func certReadNoTypeCase(name string, sslType *string) support.ResourceCase[*protectionmock.MockedProtection] {
 	mc := protectionmock.NewMockedProtection()
 
 	parent := certParent()
-	parent.SSLType = nil
+	parent.SSLType = sslType
 	parent.SSLStatus = ""
 	parent.SSLExpire = 0
 
 	mc.Resources.On("Get", mock.Anything, resourceID).Return(parent, nil, nil)
 
 	return support.ResourceCase[*protectionmock.MockedProtection]{
-		Name:         "a resource without a certificate empties ssl_type in state although the attribute is required",
+		Name:         name,
+		Op:           support.OpRead,
+		Prepare:      func() *protectionmock.MockedProtection { return mc },
+		CurrentID:    resourceIDStr,
+		CurrentState: certCustomConfig(),
+		Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, _ *protectionmock.MockedProtection) {
+			support.RequireNoDiags(t, diags)
+			require.Nil(t, state, "a resource without a certificate type must leave the state")
+		},
+	}
+}
+
+func certReadUntypedCertificateCase() support.ResourceCase[*protectionmock.MockedProtection] {
+	mc := protectionmock.NewMockedProtection()
+
+	parent := certParent()
+	parent.SSLType = nil
+
+	mc.Resources.On("Get", mock.Anything, resourceID).Return(parent, nil, nil)
+
+	return support.ResourceCase[*protectionmock.MockedProtection]{
+		Name:         "a certificate without a type stays in state while the resource reports its expiry",
 		Op:           support.OpRead,
 		Prepare:      func() *protectionmock.MockedProtection { return mc },
 		CurrentID:    resourceIDStr,
@@ -359,6 +365,9 @@ func certReadNullTypeCase() support.ResourceCase[*protectionmock.MockedProtectio
 			support.RequireNoDiags(t, diags)
 			support.RequireStateID(t, state, resourceIDStr)
 			require.Empty(t, state.Attributes[protectionsvc.ProtectionCertificateSchemaSSLType])
+			support.RequireStateAttrs(t, state, map[string]string{
+				protectionsvc.ProtectionCertificateSchemaSSLExpire: "1893456000",
+			})
 		},
 	}
 }
@@ -386,15 +395,14 @@ func certReadAPIFailureCase() support.ResourceCase[*protectionmock.MockedProtect
 func certDeleteCase() support.ResourceCase[*protectionmock.MockedProtection] {
 	mc := protectionmock.NewMockedProtection()
 
-	var sent *protectionSDK.ResourceUpdateRequest
+	var sent *protectionSDK.ResourceSSLUpdateRequest
 
-	mc.Resources.On("Get", mock.Anything, resourceID).Return(certParent(), nil, nil)
-	mc.Resources.On("Update", mock.Anything, resourceID, mock.Anything).
-		Run(func(args mock.Arguments) { sent = args.Get(2).(*protectionSDK.ResourceUpdateRequest) }).
+	mc.Resources.On("UpdateSSL", mock.Anything, resourceID, mock.Anything).
+		Run(func(args mock.Arguments) { sent = args.Get(2).(*protectionSDK.ResourceSSLUpdateRequest) }).
 		Return(certParent(), nil, nil)
 
 	return support.ResourceCase[*protectionmock.MockedProtection]{
-		Name:         "delete clears the certificate type and keeps every other parent setting",
+		Name:         "delete sends a null certificate type and none of the parent settings",
 		Op:           support.OpDelete,
 		Prepare:      func() *protectionmock.MockedProtection { return mc },
 		CurrentID:    resourceIDStr,
@@ -403,15 +411,7 @@ func certDeleteCase() support.ResourceCase[*protectionmock.MockedProtection] {
 			support.RequireNoDiags(t, diags)
 			require.Nil(t, state)
 
-			require.NotNil(t, sent)
-			require.Nil(t, sent.SSLType)
-			body, err := json.Marshal(sent)
-			require.NoError(t, err)
-			require.JSONEq(t, certWireBody(t, map[string]interface{}{"ssl_type": nil}), string(body))
-			require.Nil(t, sent.SSLCert)
-			require.Nil(t, sent.SSLKey)
-			require.True(t, sent.Active)
-			require.Equal(t, []string{"1.2", "1.3"}, sent.TLSEnabled)
+			requireSentBody(t, map[string]interface{}{"ssl_type": nil}, sent)
 		},
 	}
 }
@@ -419,8 +419,7 @@ func certDeleteCase() support.ResourceCase[*protectionmock.MockedProtection] {
 func certDeleteAPIFailureCase() support.ResourceCase[*protectionmock.MockedProtection] {
 	mc := protectionmock.NewMockedProtection()
 
-	mc.Resources.On("Get", mock.Anything, resourceID).Return(certParent(), nil, nil)
-	mc.Resources.On("Update", mock.Anything, resourceID, mock.Anything).
+	mc.Resources.On("UpdateSSL", mock.Anything, resourceID, mock.Anything).
 		Return(nil, nil, fmt.Errorf("api error: certificate is in use"))
 
 	return support.ResourceCase[*protectionmock.MockedProtection]{
@@ -454,12 +453,15 @@ func TestIntegrationProtectionCertificate_TableDriven(t *testing.T) {
 			"a custom certificate without the private key fails at apply time",
 			protectionsvc.ProtectionCertificateSchemaSSLKey,
 			"No certificate key set for "+resourceIDStr),
-		certCreateGetFailureCase(),
 		certCreateUpdateFailureCase(),
 		certCreateReadFailureCase(),
+		certCreateReadWithoutTypeCase(),
+		certUpdateReadWithoutCertificateCase(),
 		certReadCase(),
 		certReadKeepsMaterialFromStateCase(),
-		certReadNullTypeCase(),
+		certReadNoTypeCase("a resource without a certificate leaves the state", nil),
+		certReadNoTypeCase("a resource with an empty certificate type leaves the state", ptr("")),
+		certReadUntypedCertificateCase(),
 		certReadAPIFailureCase(),
 		certDeleteCase(),
 		certDeleteAPIFailureCase(),

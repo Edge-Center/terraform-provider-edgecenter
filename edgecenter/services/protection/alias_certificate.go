@@ -121,7 +121,7 @@ func resourceProtectionResourceAliasCertificateCreateOrUpdate(ctx context.Contex
 	}
 
 	d.SetId(fmt.Sprintf("%d:%d", resourceID, aliasID))
-	resourceProtectionResourceAliasCertificateRead(ctx, d, m)
+	readProtectionResourceAliasCertificate(ctx, d, m, false)
 
 	log.Printf("[DEBUG] Finish setting certificate for alias for DDoS protection resource (id=%d:%d)\n", resourceID, aliasID)
 
@@ -129,6 +129,10 @@ func resourceProtectionResourceAliasCertificateCreateOrUpdate(ctx context.Contex
 }
 
 func resourceProtectionResourceAliasCertificateRead(ctx context.Context, d *schema.ResourceData, m interface{}) diag.Diagnostics {
+	return readProtectionResourceAliasCertificate(ctx, d, m, true)
+}
+
+func readProtectionResourceAliasCertificate(ctx context.Context, d *schema.ResourceData, m interface{}, dropMissing bool) diag.Diagnostics {
 	rID, aID, err := edgecenter.ImportStringParserSimple(d.Id())
 	log.Printf("[DEBUG] Start reading certificate for alias for DDoS protection resource (id=%s)\n", d.Id())
 	if err != nil {
@@ -151,6 +155,13 @@ func resourceProtectionResourceAliasCertificateRead(ctx context.Context, d *sche
 	result, _, err := client.Aliases.Get(ctx, resourceID, aliasID)
 	if err != nil {
 		return diag.FromErr(err)
+	}
+
+	if dropMissing && (result.SSLType == nil || *result.SSLType == "") && result.SSLExpire == 0 {
+		log.Printf("[WARN] Alias %d:%d of DDoS protection resource has no certificate, removing it from state", resourceID, aliasID)
+		d.SetId("")
+
+		return nil
 	}
 
 	d.Set(ProtectionAliasCertificateSchemaAlias, fmt.Sprintf("%d:%d", resourceID, aliasID))

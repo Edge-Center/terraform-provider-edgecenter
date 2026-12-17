@@ -258,24 +258,95 @@ func aliasCertReadKeepsMaterialFromStateCase() support.ResourceCase[*protectionm
 	}
 }
 
-func aliasCertReadNullTypeCase() support.ResourceCase[*protectionmock.MockedProtection] {
+func aliasCertReadNoTypeCase(name string, sslType *string) support.ResourceCase[*protectionmock.MockedProtection] {
 	mc := protectionmock.NewMockedProtection()
 
-	remote := aliasCertRemote(nil)
+	remote := aliasCertRemote(sslType)
 	remote.SSLStatus = ""
 	remote.SSLExpire = 0
 
 	mc.Aliases.On("Get", mock.Anything, resourceID, childID).Return(remote, nil, nil)
 
 	return support.ResourceCase[*protectionmock.MockedProtection]{
-		Name:         "an alias without a certificate empties ssl_type in state although the attribute is required",
+		Name:         name,
 		Op:           support.OpRead,
 		Prepare:      func() *protectionmock.MockedProtection { return mc },
 		CurrentID:    compositeID,
 		CurrentState: aliasCertCustomConfig(compositeID),
 		Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, _ *protectionmock.MockedProtection) {
 			support.RequireNoDiags(t, diags)
+			require.Nil(t, state, "an alias without a certificate type must leave the state")
+		},
+	}
+}
+
+func aliasCertCreateReadWithoutTypeCase() support.ResourceCase[*protectionmock.MockedProtection] {
+	mc := protectionmock.NewMockedProtection()
+
+	remote := aliasCertRemote(nil)
+	remote.SSLStatus = ""
+	remote.SSLExpire = 0
+
+	mc.Aliases.On("Update", mock.Anything, resourceID, childID, mock.Anything).
+		Return(aliasCertRemote(ptr("custom")), nil, nil)
+	mc.Aliases.On("Get", mock.Anything, resourceID, childID).Return(remote, nil, nil)
+
+	return support.ResourceCase[*protectionmock.MockedProtection]{
+		Name:      "create keeps the id when the follow-up read reports no certificate",
+		Op:        support.OpApply,
+		Prepare:   func() *protectionmock.MockedProtection { return mc },
+		NewConfig: aliasCertCustomConfig(compositeID),
+		Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, _ *protectionmock.MockedProtection) {
+			support.RequireNoDiags(t, diags)
+			support.RequireStateID(t, state, compositeID)
+		},
+	}
+}
+
+func aliasCertUpdateReadWithoutCertificateCase() support.ResourceCase[*protectionmock.MockedProtection] {
+	mc := protectionmock.NewMockedProtection()
+
+	remote := aliasCertRemote(nil)
+	remote.SSLStatus = ""
+	remote.SSLExpire = 0
+
+	mc.Aliases.On("Update", mock.Anything, resourceID, childID, mock.Anything).
+		Return(aliasCertRemote(ptr("le")), nil, nil)
+	mc.Aliases.On("Get", mock.Anything, resourceID, childID).Return(remote, nil, nil)
+
+	return support.ResourceCase[*protectionmock.MockedProtection]{
+		Name:         "update keeps the id when the follow-up read reports no certificate",
+		Op:           support.OpApply,
+		Prepare:      func() *protectionmock.MockedProtection { return mc },
+		CurrentID:    compositeID,
+		CurrentState: aliasCertCustomConfig(compositeID),
+		NewConfig:    aliasCertConfig(compositeID, "le"),
+		Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, fake *protectionmock.MockedProtection) {
+			support.RequireNoDiags(t, diags)
+			support.RequireStateID(t, state, compositeID)
+			fake.Aliases.AssertCalled(t, "Update", mock.Anything, resourceID, childID, mock.Anything)
+		},
+	}
+}
+
+func aliasCertReadUntypedCertificateCase() support.ResourceCase[*protectionmock.MockedProtection] {
+	mc := protectionmock.NewMockedProtection()
+
+	mc.Aliases.On("Get", mock.Anything, resourceID, childID).Return(aliasCertRemote(nil), nil, nil)
+
+	return support.ResourceCase[*protectionmock.MockedProtection]{
+		Name:         "an alias certificate without a type stays in state while the alias reports its expiry",
+		Op:           support.OpRead,
+		Prepare:      func() *protectionmock.MockedProtection { return mc },
+		CurrentID:    compositeID,
+		CurrentState: aliasCertCustomConfig(compositeID),
+		Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, _ *protectionmock.MockedProtection) {
+			support.RequireNoDiags(t, diags)
+			support.RequireStateID(t, state, compositeID)
 			require.Empty(t, state.Attributes[protectionsvc.ProtectionAliasCertificateSchemaSSLType])
+			support.RequireStateAttrs(t, state, map[string]string{
+				protectionsvc.ProtectionAliasCertificateSchemaSSLExpire: "1893456000",
+			})
 		},
 	}
 }
@@ -371,9 +442,13 @@ func TestIntegrationProtectionAliasCertificate_TableDriven(t *testing.T) {
 		aliasCertCreateMalformedAliasCase(),
 		aliasCertCreateAPIFailureCase(),
 		aliasCertCreateReadFailureCase(),
+		aliasCertCreateReadWithoutTypeCase(),
+		aliasCertUpdateReadWithoutCertificateCase(),
 		aliasCertReadCase(),
 		aliasCertReadKeepsMaterialFromStateCase(),
-		aliasCertReadNullTypeCase(),
+		aliasCertReadNoTypeCase("an alias without a certificate leaves the state", nil),
+		aliasCertReadNoTypeCase("an alias with an empty certificate type leaves the state", ptr("")),
+		aliasCertReadUntypedCertificateCase(),
 		aliasCertReadAPIFailureCase(),
 		aliasCertDeleteCase(),
 		aliasCertDeleteAPIFailureCase(),
