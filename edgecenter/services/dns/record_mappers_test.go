@@ -799,12 +799,12 @@ func TestRecordFailoverMetaToList(t *testing.T) {
 				t.Fatalf("expected exactly one element, got %d: %#v", len(got), got)
 			}
 
-			outer, ok := got[0].(map[string][]interface{})
+			outer, ok := got[0].(map[string]interface{})
 			if !ok {
-				t.Fatalf("element type: %T, want map[string][]interface{}", got[0])
+				t.Fatalf("element type: %T, want map[string]interface{}", got[0])
 			}
 
-			block, ok := outer[DNSZoneRecordSchemaFailover]
+			block, ok := outer[DNSZoneRecordSchemaFailover].([]interface{})
 			if tt.want == nil {
 				if ok {
 					t.Fatalf("expected no failover key, got %#v", block)
@@ -923,17 +923,13 @@ func TestRecordVerifyFailoverMeta(t *testing.T) {
 	})
 }
 
-func TestRecordFailoverMetaRoundTripPanicsWithoutState(t *testing.T) {
+func TestRecordRRSetMetaRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	defer func() {
-		r := recover()
-		if r == nil {
-			t.Fatal("expected a panic, failoverMetaToList emits map[string][]interface{} but listToFailoverMeta asserts map[string]interface{}")
-		}
-	}()
-
-	listToFailoverMeta(failoverMetaToList(&dnssdk.Meta{Failover: mapperFullFailover()}))
+	want := dnssdk.Meta{Failover: mapperFullFailover(), GeoDNSLink: "cl-42.edgecdn.ru"}
+	if got := listToFailoverMeta(failoverMetaToList(&want)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("meta:\n got: %#v\nwant: %#v", got, want)
+	}
 }
 
 func TestRecordFailoverMetaRoundTripThroughState(t *testing.T) {

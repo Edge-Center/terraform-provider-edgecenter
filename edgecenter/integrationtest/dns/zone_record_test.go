@@ -35,6 +35,8 @@ const (
 	recordContent = "1.2.3.4"
 
 	recordStateID = `{"Zone":"example.com","Domain":"www.example.com","Type":"A"}`
+
+	recordGeoDNSLink = "cl-42.edgecdn.ru"
 )
 
 func recordConfig(ttl int, records ...interface{}) map[string]interface{} {
@@ -924,6 +926,8 @@ func recordUpdateFailoverRejectedCase() support.ResourceCase[*dnsmock.MockedDNS]
 func recordUpdateFailureCase() support.ResourceCase[*dnsmock.MockedDNS] {
 	mc := dnsmock.NewMockedDNS()
 
+	mc.Client.On("RRSet", mock.Anything, recordZone, recordDomain, recordTypeA).
+		Return(recordRRSet(recordTTL, recordContent), nil)
 	mc.Client.On("UpdateRRSet", mock.Anything, recordZone, recordDomain, recordTypeA, mock.Anything).
 		Return(fmt.Errorf("api error: rrset is locked"))
 
@@ -1154,6 +1158,234 @@ func TestIntegrationZoneRecordRawConfigMeta(t *testing.T) {
 	}
 
 	support.RunResourceCases(t, resource, cases, recordRawConfigRunner)
+}
+
+func recordLinkConfig(link string) map[string]interface{} {
+	config := recordConfig(recordTTL, recordPlain(recordContent))
+	config["meta"] = []interface{}{map[string]interface{}{"geodns_link": link}}
+
+	return config
+}
+
+func recordLinkRRSet(ttl int, link string) dnssdk.RRSet {
+	rrSet := recordRRSet(ttl, recordContent)
+	rrSet.Meta = &dnssdk.Meta{GeoDNSLink: link}
+
+	return rrSet
+}
+
+func recordSentLink(link string) interface{} {
+	return mock.MatchedBy(func(rrSet dnssdk.RRSet) bool {
+		return rrSet.Meta != nil && rrSet.Meta.GeoDNSLink == link
+	})
+}
+
+func TestIntegrationZoneRecordGeoDNSLinkUpdate(t *testing.T) {
+	t.Parallel()
+
+	const otherLink = "cl-7.edgecdn.ru"
+
+	plain := func(ttl int) map[string]interface{} { return recordConfig(ttl, recordPlain(recordContent)) }
+
+	cases := []struct {
+		name     string
+		state    map[string]interface{}
+		config   map[string]interface{}
+		noRead   bool
+		readLink string
+		readErr  error
+		wantSent string
+		wantErr  string
+	}{
+		{
+			name:     "link enabled outside of terraform is kept even when the state knows nothing about it",
+			state:    plain(recordTTL),
+			config:   plain(600),
+			readLink: recordGeoDNSLink,
+			wantSent: recordGeoDNSLink,
+		},
+		{
+			name:     "link disabled outside of terraform is not restored from the state",
+			state:    recordLinkConfig(recordGeoDNSLink),
+			config:   plain(600),
+			readLink: "",
+			wantSent: "",
+		},
+		{
+			name:     "link from the config replaces the current one",
+			state:    recordLinkConfig(otherLink),
+			config:   recordLinkConfig(recordGeoDNSLink),
+			noRead:   true,
+			wantSent: recordGeoDNSLink,
+		},
+		{
+			name:     "empty link in the config turns the integration off",
+			state:    recordLinkConfig(recordGeoDNSLink),
+			config:   recordLinkConfig(""),
+			noRead:   true,
+			wantSent: "",
+		},
+		{
+			name:     "rrset removed outside of terraform is created again without a link",
+			state:    recordLinkConfig(recordGeoDNSLink),
+			config:   plain(600),
+			readErr:  dnssdk.APIError{StatusCode: http.StatusNotFound, Message: "record is not found"},
+			wantSent: "",
+		},
+		{
+			name:    "update is not sent when the current link cannot be read",
+			state:   plain(recordTTL),
+			config:  plain(600),
+			readErr: dnssdk.APIError{StatusCode: http.StatusBadGateway, Message: "bad gateway"},
+			wantErr: "get zone rrset: 502: bad gateway",
+		},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			mc := dnsmock.NewMockedDNS()
+			t.Cleanup(func() { mc.MockCleanup(t) })
+
+			if !tt.noRead {
+				mc.Client.On("RRSet", mock.Anything, recordZone, recordDomain, recordTypeA).
+					Return(recordLinkRRSet(recordTTL, tt.readLink), tt.readErr).Once()
+			}
+			if tt.wantErr == "" {
+				mc.Client.On("UpdateRRSet", mock.Anything, recordZone, recordDomain, recordTypeA, recordSentLink(tt.wantSent)).
+					Return(nil).Once()
+				mc.Client.On("RRSet", mock.Anything, recordZone, recordDomain, recordTypeA).
+					Return(recordLinkRRSet(600, tt.wantSent), nil).Once()
+			}
+
+			state, diags := support.DispatchCaseWithRawConfig(t, dnsResource(t, recordResourceName),
+				support.ResourceCase[*dnsmock.MockedDNS]{
+					Op:           support.OpApply,
+					CurrentID:    recordStateID,
+					CurrentState: tt.state,
+					NewConfig:    tt.config,
+				}, mc)
+
+			if tt.wantErr != "" {
+				support.RequireErrorDiagContains(t, diags, tt.wantErr)
+
+				return
+			}
+			support.RequireNoDiags(t, diags)
+			require.Equal(t, tt.wantSent, state.Attributes["meta.0.geodns_link"])
+		})
+	}
+}
+
+func TestIntegrationZoneRecordGeoDNSLinkCreate(t *testing.T) {
+	t.Parallel()
+
+	mc := dnsmock.NewMockedDNS()
+	t.Cleanup(func() { mc.MockCleanup(t) })
+
+	mc.Client.On("Zone", mock.Anything, recordZone).Return(dnssdk.Zone{Name: recordZone}, nil)
+	mc.Client.On("CreateRRSet", mock.Anything, recordZone, recordDomain, recordTypeA, recordSentLink(recordGeoDNSLink)).
+		Return(nil).Once()
+	mc.Client.On("RRSet", mock.Anything, recordZone, recordDomain, recordTypeA).
+		Return(recordLinkRRSet(recordTTL, recordGeoDNSLink), nil).Once()
+
+	state, diags := support.DispatchCaseWithRawConfig(t, dnsResource(t, recordResourceName),
+		support.ResourceCase[*dnsmock.MockedDNS]{
+			Op:        support.OpApply,
+			NewConfig: recordLinkConfig(recordGeoDNSLink),
+		}, mc)
+
+	support.RequireNoDiags(t, diags)
+	support.RequireStateAttrs(t, state, map[string]string{"meta.0.geodns_link": recordGeoDNSLink})
+}
+
+func TestIntegrationZoneRecordGeoDNSLinkRead(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		state map[string]interface{}
+		link  string
+	}{
+		{name: "link appears in the state", state: recordConfig(recordTTL, recordPlain(recordContent)), link: recordGeoDNSLink},
+		{name: "link disabled in the api leaves the state", state: recordLinkConfig(recordGeoDNSLink), link: ""},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			mc := dnsmock.NewMockedDNS()
+			t.Cleanup(func() { mc.MockCleanup(t) })
+
+			mc.Client.On("RRSet", mock.Anything, recordZone, recordDomain, recordTypeA).
+				Return(recordLinkRRSet(recordTTL, tt.link), nil).Once()
+
+			state, diags := support.DispatchCase(t, dnsResource(t, recordResourceName),
+				support.ResourceCase[*dnsmock.MockedDNS]{
+					Op:           support.OpRead,
+					CurrentID:    recordStateID,
+					CurrentState: tt.state,
+				}, mc)
+
+			support.RequireNoDiags(t, diags)
+			require.Equal(t, tt.link, state.Attributes["meta.0.geodns_link"])
+		})
+	}
+}
+
+func TestIntegrationZoneRecordGeoDNSLinkPlan(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		state  map[string]interface{}
+		config map[string]interface{}
+		want   *terraform.ResourceAttrDiff
+	}{
+		{
+			name:   "omitted link leaves the one in the state",
+			state:  recordLinkConfig(recordGeoDNSLink),
+			config: recordConfig(recordTTL, recordPlain(recordContent)),
+		},
+		{
+			name:   "empty link plans turning the integration off",
+			state:  recordLinkConfig(recordGeoDNSLink),
+			config: recordLinkConfig(""),
+			want:   &terraform.ResourceAttrDiff{Old: recordGeoDNSLink, New: ""},
+		},
+		{
+			name:   "new link plans turning the integration on",
+			state:  recordConfig(recordTTL, recordPlain(recordContent)),
+			config: recordLinkConfig(recordGeoDNSLink),
+			want:   &terraform.ResourceAttrDiff{Old: "", New: recordGeoDNSLink},
+		},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			resource := dnsResource(t, recordResourceName)
+			rawConfig := support.NewRawConfig(t, resource, tt.config)
+			current := support.NewState(t, resource, tt.state, recordStateID)
+			current.RawConfig = rawConfig
+
+			diff, err := resource.Diff(t.Context(), current,
+				terraform.NewResourceConfigShimmed(rawConfig, resource.CoreConfigSchema()), nil)
+			require.NoError(t, err)
+
+			if tt.want == nil {
+				require.True(t, diff.Empty(), "unexpected plan: %v", diff)
+
+				return
+			}
+
+			require.NotNil(t, diff)
+			require.Equal(t, map[string]*terraform.ResourceAttrDiff{"meta.0.geodns_link": tt.want}, diff.Attributes)
+		})
+	}
 }
 
 func recordEmptyIDMock() *dnsmock.MockedDNS {
