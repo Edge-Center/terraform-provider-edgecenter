@@ -3,9 +3,11 @@ package dns
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"strings"
 
 	"github.com/hashicorp/go-cty/cty"
@@ -27,6 +29,8 @@ const (
 	DNSZoneRecordSchemaRRSetMeta = "meta"
 	DNSZoneRecordSchemaFailover  = "failover"
 	DNSZoneRecordSchemaFilter    = "filter"
+
+	DNSZoneRecordSchemaGeoDNSLink = "geodns_link"
 
 	DNSZoneRecordSchemaFailoverProtocol       = "protocol"
 	DNSZoneRecordSchemaFailoverFrequency      = "frequency"
@@ -214,6 +218,16 @@ func resourceDNSZoneRecord() *schema.Resource {
 									},
 								},
 							},
+						},
+						DNSZoneRecordSchemaGeoDNSLink: {
+							Type:     schema.TypeString,
+							Optional: true,
+							DiffSuppressFunc: func(_, _, newValue string, d *schema.ResourceData) bool {
+								return newValue == "" && !hasExplicitGeoDNSLink(d)
+							},
+							Description: "A CNAME target of the CDN integration (e.g. cl-XXXXX.edgecdn.ru, the `cname` of the " +
+								"`edgecenter_cdn_client_info` data source). If omitted, the current integration is kept on update. " +
+								"An empty string turns it off.",
 						},
 					},
 				},
@@ -465,6 +479,13 @@ func resourceDNSZoneRecordUpdate(ctx context.Context, d *schema.ResourceData, m 
 	config := m.(*edgecenter.Config)
 	client := config.DNSClient
 
+	if !hasExplicitGeoDNSLink(d) {
+		rrSet.Meta.GeoDNSLink, err = currentGeoDNSLink(ctx, client, zone, domain, rType)
+		if err != nil {
+			return diag.FromErr(err)
+		}
+	}
+
 	err = client.UpdateRRSet(ctx, zone, domain, rType, rrSet)
 	if err != nil {
 		return diag.FromErr(fmt.Errorf("update zone rrset: %w", err))
@@ -700,6 +721,9 @@ func listToFailoverMeta(m []interface{}) dnssdk.Meta {
 	}
 
 	fields := m[0].(map[string]interface{})
+	if link, ok := fields[DNSZoneRecordSchemaGeoDNSLink].(string); ok {
+		meta.GeoDNSLink = link
+	}
 	if props, ok := tfutil.GetOptByName(fields, "failover"); ok {
 		meta.Failover = &dnssdk.FailoverMeta{
 			Protocol:  props["protocol"].(string),
@@ -734,7 +758,10 @@ func listToFailoverMeta(m []interface{}) dnssdk.Meta {
 }
 
 func failoverMetaToList(meta *dnssdk.Meta) []interface{} {
-	result := make(map[string][]interface{})
+	result := make(map[string]interface{})
+	if meta.GeoDNSLink != "" {
+		result[DNSZoneRecordSchemaGeoDNSLink] = meta.GeoDNSLink
+	}
 	if meta.Failover != nil {
 		m := make(map[string]interface{})
 		if meta.Failover.Protocol != "" {
@@ -791,6 +818,30 @@ func verifyFailoverMeta(meta dnssdk.Meta) error {
 	}
 
 	return nil
+}
+
+func hasExplicitGeoDNSLink(d *schema.ResourceData) bool {
+	link, diags := d.GetRawConfigAt(
+		cty.GetAttrPath(DNSZoneRecordSchemaRRSetMeta).IndexInt(0).GetAttr(DNSZoneRecordSchemaGeoDNSLink))
+
+	return !diags.HasError() && !link.IsNull()
+}
+
+func currentGeoDNSLink(ctx context.Context, client edgecenter.DNSClientService, zone, domain, rType string) (string, error) {
+	rrSet, err := client.RRSet(ctx, zone, domain, rType)
+	if err != nil {
+		var apiErr dnssdk.APIError
+		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
+			return "", nil
+		}
+
+		return "", fmt.Errorf("get zone rrset: %w", err)
+	}
+	if rrSet.Meta == nil {
+		return "", nil
+	}
+
+	return rrSet.Meta.GeoDNSLink, nil
 }
 
 func hasExplicitResourceRecordMetaField(d *schema.ResourceData, content, field string) bool {

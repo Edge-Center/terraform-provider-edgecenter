@@ -41,7 +41,10 @@ func TestFetchGitHubRelease(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			got, err := fetchGitHubRelease(context.Background(), newClient(), srv.URL)
+			client := newClient()
+			client.Transport = srv.Client().Transport
+
+			got, err := fetchGitHubRelease(context.Background(), client, srv.URL)
 			if (err != nil) != c.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, c.wantErr)
 			}
