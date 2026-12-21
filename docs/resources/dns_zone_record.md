@@ -175,6 +175,7 @@ resource "edgecenter_dns_zone_record" "subdomain_examplezone_caa" {
 Optional:
 
 - `failover` (Block List, Max: 1) A failover meta of DNS Zone Record resource. (see [below for nested schema](#nestedblock--meta--failover))
+- `geodns_link` (String) A CNAME target of the CDN integration (e.g. cl-XXXXX.edgecdn.ru, the `cname` of the `edgecenter_cdn_client_info` data source). If omitted, the current integration is kept on update. An empty string turns it off.
 
 <a id="nestedblock--meta--failover"></a>
 ### Nested Schema for `meta.failover`
