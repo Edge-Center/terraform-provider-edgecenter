@@ -356,36 +356,62 @@ func TestIntegrationWebsecSourceGroup_Diff(t *testing.T) {
 		require.NoError(t, err, "an unknown source reads as an empty string, two of them must not look equal")
 	})
 
-	t.Run("a third primary source with the default weight breaks the weight limit", func(t *testing.T) {
+	t.Run("primary weights that add up to more than 300 break the weight limit", func(t *testing.T) {
 		t.Parallel()
 
 		_, err := planDiff(t, resource, nil, sourceGroupConfig(
-			map[string]interface{}{"source": "203.0.113.10"},
+			map[string]interface{}{"source": "203.0.113.10", "weight": 251},
 			map[string]interface{}{"source": "203.0.113.11"},
-			map[string]interface{}{"source": "203.0.113.12"},
 		))
-		require.ErrorContains(t, err, "the weights of primary sources add up to 150, but a source group allows at most 100")
+		require.ErrorContains(t, err, "the weights of primary sources add up to 301, but a source group allows at most 300")
 	})
 
 	t.Run("backup and down sources do not count toward the weight limit", func(t *testing.T) {
 		t.Parallel()
 
 		_, err := planDiff(t, resource, nil, sourceGroupConfig(
-			map[string]interface{}{"source": "203.0.113.10", "weight": 100},
+			map[string]interface{}{"source": "203.0.113.10", "weight": 300},
 			map[string]interface{}{"source": "203.0.113.11", "mode": "backup"},
 			map[string]interface{}{"source": "203.0.113.12", "mode": "down"},
 		))
 		require.NoError(t, err)
 	})
 
-	t.Run("primary weights that add up to exactly 100 pass", func(t *testing.T) {
+	t.Run("primary weights that add up to exactly 300 pass", func(t *testing.T) {
 		t.Parallel()
 
 		_, err := planDiff(t, resource, nil, sourceGroupConfig(
-			map[string]interface{}{"source": "203.0.113.10", "weight": 60},
-			map[string]interface{}{"source": "203.0.113.11", "weight": 40},
+			map[string]interface{}{"source": "203.0.113.10", "weight": 200},
+			map[string]interface{}{"source": "203.0.113.11", "weight": 100},
 		))
 		require.NoError(t, err)
+	})
+
+	t.Run("a zero max_fails of the group matches a configured zero", func(t *testing.T) {
+		t.Parallel()
+
+		config := sourceGroupConfig(map[string]interface{}{"source": "203.0.113.10", "max_fails": 0})
+
+		diff := requirePlanDiff(t, resource, support.NewState(t, resource, config, testSourceGroupIDStr), config)
+		require.True(t, diff.Empty())
+	})
+
+	t.Run("use_next_cases set outside terraform cause no diff until the config sets them", func(t *testing.T) {
+		t.Parallel()
+
+		current := func() *terraform.InstanceState {
+			return support.NewState(t, resource, sourceGroupConfigWithCases("error", "http_503"), testSourceGroupIDStr)
+		}
+
+		diff := requirePlanDiff(t, resource, current(), minimalSourceGroupConfig())
+		require.True(t, diff.Empty())
+
+		diff = requirePlanDiff(t, resource, current(), sourceGroupConfigWithCases("http_503", "error"))
+		require.True(t, diff.Empty(), "the order must not matter")
+
+		diff = requirePlanDiff(t, resource, current(), sourceGroupConfigWithCases("error"))
+		require.False(t, diff.Empty())
+		require.False(t, diff.RequiresNew())
 	})
 
 	t.Run("a change of every attribute is an in place update", func(t *testing.T) {

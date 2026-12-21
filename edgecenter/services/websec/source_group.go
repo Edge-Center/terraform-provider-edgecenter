@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/AlekSi/pointer"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/customdiff"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -18,7 +19,7 @@ import (
 	"github.com/Edge-Center/terraform-provider-edgecenter/edgecenter"
 )
 
-const maxSourceGroupWeight = 100
+const maxSourceGroupWeight = 300
 
 var (
 	sourceHostnamePattern = regexp.MustCompile(`(?i)^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z][a-z-]{0,61}[a-z]|xn--[a-z0-9]{1,59})\.?$`)
@@ -75,6 +76,17 @@ func resourceWebsecSourceGroup() *schema.Resource {
 				Default:     true,
 				Description: "Pass a request on to the next source when the current one fails. Defaults to `true`.",
 			},
+			"use_next_cases": {
+				Type:     schema.TypeSet,
+				Optional: true,
+				Computed: true,
+				MinItems: 1,
+				Elem:     &schema.Schema{Type: schema.TypeString, ValidateFunc: validateTrimmed},
+				Description: "Failures after which `use_next` passes a request on: `error`, `timeout`, `invalid_header`, " +
+					"`http_403`, `http_404`, `http_429`, `http_500`, `http_502`, `http_503`, `http_504`, and " +
+					"`non_idempotent` to pass on non-idempotent requests too. When it is not set, a new group gets the " +
+					"default list of the API and an existing group keeps its list.",
+			},
 			"source": {
 				Type:     schema.TypeList,
 				Required: true,
@@ -107,18 +119,17 @@ func resourceWebsecSourceGroup() *schema.Resource {
 							Type:         schema.TypeInt,
 							Optional:     true,
 							Default:      50,
-							ValidateFunc: validation.IntBetween(1, 100),
-							Description: "Weight of the source in load balancing, from 1 to 100. The weights of the primary sources " +
-								"of the group add up to at most 100, so a third primary source with the default weight does not " +
-								"fit. Defaults to `50`.",
+							ValidateFunc: validation.IntBetween(1, 300),
+							Description: "Weight of the source in load balancing, from 1 to 300. The weights of the primary sources " +
+								"of the group add up to at most 300. Defaults to `50`.",
 						},
 						"max_fails": {
 							Type:         schema.TypeInt,
 							Optional:     true,
 							Default:      1,
-							ValidateFunc: validation.IntAtLeast(1),
+							ValidateFunc: validation.IntAtLeast(0),
 							Description: "Number of failed attempts within `fail_timeout` after which the source is considered " +
-								"unavailable, at least 1. Defaults to `1`.",
+								"unavailable. With `0` the source is never considered unavailable. Defaults to `1`.",
 						},
 						"fail_timeout": {
 							Type:         schema.TypeInt,
@@ -203,6 +214,7 @@ func resourceWebsecSourceGroupRead(ctx context.Context, d *schema.ResourceData, 
 	d.Set("name", group.Name)
 	d.Set("description", group.Description)
 	d.Set("use_next", group.UseNext)
+	d.Set("use_next_cases", group.UseNextCases)
 	if err := d.Set("source", flattenSources(group.Sources)); err != nil {
 		return diag.FromErr(err)
 	}
@@ -271,10 +283,11 @@ func expandSourceGroup(d *schema.ResourceData) *sourcegroups.GroupRequest {
 	useNext := d.Get("use_next").(bool)
 
 	return &sourcegroups.GroupRequest{
-		Name:        d.Get("name").(string),
-		UseNext:     &useNext,
-		Description: d.Get("description").(string),
-		Sources:     expandSources(d.Get("source").([]interface{})),
+		Name:         d.Get("name").(string),
+		UseNext:      &useNext,
+		UseNextCases: stringsFromSet(d.Get("use_next_cases").(*schema.Set)),
+		Description:  d.Get("description").(string),
+		Sources:      expandSources(d.Get("source").([]interface{})),
 	}
 }
 
@@ -286,7 +299,7 @@ func expandSources(items []interface{}) []sourcegroups.Source {
 			Source:      fields["source"].(string),
 			Mode:        sourcegroups.SourceMode(fields["mode"].(string)),
 			Weight:      fields["weight"].(int),
-			MaxFails:    fields["max_fails"].(int),
+			MaxFails:    pointer.ToInt(fields["max_fails"].(int)),
 			FailTimeout: fields["fail_timeout"].(int),
 			Comment:     fields["comment"].(string),
 		})
@@ -302,7 +315,7 @@ func flattenSources(sources []sourcegroups.Source) []interface{} {
 			"source":       source.Source,
 			"mode":         string(source.Mode),
 			"weight":       source.Weight,
-			"max_fails":    source.MaxFails,
+			"max_fails":    pointer.GetInt(source.MaxFails),
 			"fail_timeout": source.FailTimeout,
 			"comment":      source.Comment,
 		})

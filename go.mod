@@ -6,11 +6,11 @@ require (
 	github.com/AlekSi/pointer v1.2.0
 	github.com/Edge-Center/edgecenter-dns-sdk-go v0.3.1
 	github.com/Edge-Center/edgecenter-storage-sdk-go v0.3.0
-	github.com/Edge-Center/edgecentercdn-go v0.5.0
+	github.com/Edge-Center/edgecentercdn-go v0.5.1
 	github.com/Edge-Center/edgecentercloud-go v0.1.11
 	github.com/Edge-Center/edgecentercloud-go/v2 v2.7.4
 	github.com/Edge-Center/edgecenteredgemon-go v0.2.0
-	github.com/Edge-Center/edgecenterprotection-go v0.2.1
+	github.com/Edge-Center/edgecenterprotection-go v0.2.2
 	github.com/connerdouglass/go-retry v1.0.1
 	github.com/gruntwork-io/terratest v1.0.1
 	github.com/hashicorp/go-cty v1.5.0

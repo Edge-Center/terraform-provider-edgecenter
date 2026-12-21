@@ -36,6 +36,13 @@ func minimalSourceGroupConfig() map[string]interface{} {
 	return sourceGroupConfig(map[string]interface{}{"source": "203.0.113.10"})
 }
 
+func sourceGroupConfigWithCases(cases ...interface{}) map[string]interface{} {
+	config := minimalSourceGroupConfig()
+	config["use_next_cases"] = cases
+
+	return config
+}
+
 func fullSourceGroupConfig() map[string]interface{} {
 	config := sourceGroupConfig(
 		map[string]interface{}{
@@ -63,19 +70,20 @@ func minimalSourceGroup() *sourcegroups.SourceGroup {
 		Name:    testSourceGroupName,
 		UseNext: true,
 		Sources: []sourcegroups.Source{
-			{Source: "203.0.113.10", Mode: sourcegroups.SourceModePrimary, Weight: 50, MaxFails: 1, FailTimeout: 1},
+			{Source: "203.0.113.10", Mode: sourcegroups.SourceModePrimary, Weight: 50, MaxFails: ptr(1), FailTimeout: 1},
 		},
 	}
 }
 
 func fullSourceGroup() *sourcegroups.SourceGroup {
 	return &sourcegroups.SourceGroup{
-		ID:          testSourceGroupID,
-		Name:        testSourceGroupName,
-		Description: "main origins",
+		ID:           testSourceGroupID,
+		Name:         testSourceGroupName,
+		UseNextCases: []string{"error", "http_503"},
+		Description:  "main origins",
 		Sources: []sourcegroups.Source{
-			{Source: "203.0.113.10:8080", Mode: sourcegroups.SourceModePrimary, Weight: 60, MaxFails: 3, FailTimeout: 10, Comment: "main"},
-			{Source: "backup.example.com", Mode: sourcegroups.SourceModeBackup, Weight: 40, MaxFails: 1, FailTimeout: 1},
+			{Source: "203.0.113.10:8080", Mode: sourcegroups.SourceModePrimary, Weight: 60, MaxFails: ptr(3), FailTimeout: 10, Comment: "main"},
+			{Source: "backup.example.com", Mode: sourcegroups.SourceModeBackup, Weight: 40, MaxFails: ptr(1), FailTimeout: 1},
 		},
 	}
 }
@@ -85,6 +93,7 @@ func fullSourceGroupState() map[string]string {
 		"name":                  testSourceGroupName,
 		"description":           "main origins",
 		"use_next":              "false",
+		"use_next_cases.#":      "2",
 		"source.#":              "2",
 		"source.0.source":       "203.0.113.10:8080",
 		"source.0.mode":         "primary",
@@ -131,9 +140,10 @@ func TestIntegrationWebsecSourceGroup_Create(t *testing.T) {
 				support.RequireStateID(t, state, testSourceGroupIDStr)
 
 				require.Equal(t, &sourcegroups.GroupRequest{
-					Name:    testSourceGroupName,
-					UseNext: ptr(true),
-					Sources: minimalSourceGroup().Sources,
+					Name:         testSourceGroupName,
+					UseNext:      ptr(true),
+					UseNextCases: []string{},
+					Sources:      minimalSourceGroup().Sources,
 				}, sent)
 
 				support.RequireStateAttrs(t, state, map[string]string{
@@ -148,6 +158,31 @@ func TestIntegrationWebsecSourceGroup_Create(t *testing.T) {
 					"source.0.fail_timeout": "1",
 					"source.0.comment":      "",
 				})
+			},
+		},
+		{
+			Name: "a configured zero max_fails is sent and kept in state",
+			Op:   support.OpApply,
+			Prepare: func() *websecmock.MockedWebsec {
+				group := minimalSourceGroup()
+				group.Sources[0].MaxFails = ptr(0)
+
+				mc := websecmock.NewMockedWebsec()
+				mc.SourceGroups.On("Create", mock.Anything, mock.Anything).
+					Run(func(args mock.Arguments) { sent = args.Get(1).(*sourcegroups.GroupRequest) }).
+					Return(group, nil).Once()
+				mc.SourceGroups.On("Get", mock.Anything, testSourceGroupID).Return(group, nil).Once()
+
+				return mc
+			},
+			NewConfig: sourceGroupConfig(map[string]interface{}{"source": "203.0.113.10", "max_fails": 0}),
+			Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, _ *websecmock.MockedWebsec) {
+				support.RequireNoDiags(t, diags)
+
+				require.Len(t, sent.Sources, 1)
+				require.Equal(t, ptr(0), sent.Sources[0].MaxFails)
+
+				support.RequireStateAttrs(t, state, map[string]string{"source.0.max_fails": "0"})
 			},
 		},
 		{
@@ -275,13 +310,62 @@ func TestIntegrationWebsecSourceGroup_Update(t *testing.T) {
 				support.RequireNoDiags(t, diags)
 
 				require.Equal(t, &sourcegroups.GroupRequest{
-					Name:        testSourceGroupName,
-					UseNext:     ptr(false),
-					Description: "main origins",
-					Sources:     fullSourceGroup().Sources,
+					Name:         testSourceGroupName,
+					UseNext:      ptr(false),
+					UseNextCases: []string{},
+					Description:  "main origins",
+					Sources:      fullSourceGroup().Sources,
 				}, sent)
 
 				support.RequireStateAttrs(t, state, fullSourceGroupState())
+			},
+		},
+		{
+			Name: "update resends the use_next_cases of the group when the config does not set them",
+			Op:   support.OpApply,
+			Prepare: func() *websecmock.MockedWebsec {
+				group := minimalSourceGroup()
+				group.UseNextCases = []string{"error", "http_503"}
+
+				mc := websecmock.NewMockedWebsec()
+				mc.SourceGroups.On("Update", mock.Anything, testSourceGroupID, mock.Anything).
+					Run(func(args mock.Arguments) { sent = args.Get(2).(*sourcegroups.GroupRequest) }).
+					Return(group, nil).Once()
+				mc.SourceGroups.On("Get", mock.Anything, testSourceGroupID).Return(group, nil).Once()
+
+				return mc
+			},
+			CurrentID:    testSourceGroupIDStr,
+			CurrentState: sourceGroupConfigWithCases("error", "http_503"),
+			NewConfig:    sourceGroupConfig(map[string]interface{}{"source": "203.0.113.10", "comment": "main"}),
+			Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, _ *websecmock.MockedWebsec) {
+				support.RequireNoDiags(t, diags)
+				require.ElementsMatch(t, []string{"error", "http_503"}, sent.UseNextCases)
+				support.RequireStateAttrs(t, state, map[string]string{"use_next_cases.#": "2"})
+			},
+		},
+		{
+			Name: "update sends the configured use_next_cases",
+			Op:   support.OpApply,
+			Prepare: func() *websecmock.MockedWebsec {
+				group := minimalSourceGroup()
+				group.UseNextCases = []string{"http_429"}
+
+				mc := websecmock.NewMockedWebsec()
+				mc.SourceGroups.On("Update", mock.Anything, testSourceGroupID, mock.Anything).
+					Run(func(args mock.Arguments) { sent = args.Get(2).(*sourcegroups.GroupRequest) }).
+					Return(group, nil).Once()
+				mc.SourceGroups.On("Get", mock.Anything, testSourceGroupID).Return(group, nil).Once()
+
+				return mc
+			},
+			CurrentID:    testSourceGroupIDStr,
+			CurrentState: sourceGroupConfigWithCases("error", "http_503"),
+			NewConfig:    sourceGroupConfigWithCases("http_429"),
+			Check: func(t *testing.T, state *terraform.InstanceState, diags diag.Diagnostics, _ *websecmock.MockedWebsec) {
+				support.RequireNoDiags(t, diags)
+				require.Equal(t, []string{"http_429"}, sent.UseNextCases)
+				support.RequireStateAttrs(t, state, map[string]string{"use_next_cases.#": "1"})
 			},
 		},
 	}
@@ -417,14 +501,38 @@ func TestIntegrationWebsecSourceGroup_Validate(t *testing.T) {
 		}
 	})
 
-	t.Run("a config generated for a migrated group needs mode and max_fails set by hand", func(t *testing.T) {
+	t.Run("a config generated for a migrated group needs only mode set by hand", func(t *testing.T) {
 		t.Parallel()
 
 		diags := resource.Validate(terraform.NewResourceConfigRaw(sourceGroupConfig(
 			map[string]interface{}{"source": "203.0.113.10", "mode": "", "max_fails": 0},
 		)))
+		require.Len(t, diags, 1)
 		support.RequireErrorDiagContains(t, diags, "source.0.mode")
-		support.RequireErrorDiagContains(t, diags, "source.0.max_fails")
+	})
+
+	t.Run("an empty list of use_next_cases is rejected", func(t *testing.T) {
+		t.Parallel()
+
+		diags := resource.Validate(terraform.NewResourceConfigRaw(sourceGroupConfigWithCases()))
+		require.True(t, diags.HasError())
+	})
+
+	t.Run("numbers outside the api limits are rejected", func(t *testing.T) {
+		t.Parallel()
+
+		for field, values := range map[string][]int{
+			"weight":       {0, 301},
+			"max_fails":    {-1},
+			"fail_timeout": {0},
+		} {
+			for _, value := range values {
+				diags := resource.Validate(terraform.NewResourceConfigRaw(sourceGroupConfig(
+					map[string]interface{}{"source": "203.0.113.10", field: value},
+				)))
+				support.RequireErrorDiagContains(t, diags, "source.0."+field)
+			}
+		}
 	})
 
 	t.Run("text the api would trim is rejected", func(t *testing.T) {
