@@ -181,17 +181,16 @@ Headers with the same name arrive as separate elements of `options.response_head
 must be unique, and `X-Cache` and `x-cache` count as the same name. Merge them into one header with a
 list of values, because plan rejects them.
 
-The old resource sent `max_fails` of an origin only when it was set, and the old API took 0 then. The
-WebSec API accepts `max_fails` from 1, so a generated configuration with `max_fails = 0` does not pass
-plan. The two values behave differently: with 0 an origin is never marked unavailable, while with 1 a
-primary origin drops out for `fail_timeout` seconds after its first failure and the traffic goes to a
-backup. Choose `max_fails` and `fail_timeout` deliberately. The default `fail_timeout` of the WebSec
-API is 1 second; the old one was 10.
+A generated configuration has `max_fails = 0` where the group has it. Keep that line: without it the
+resource takes its default of 1, and the two values behave differently. With 0 an origin is never marked
+unavailable, while with 1 a primary origin drops out for `fail_timeout` seconds after its first failure
+and the traffic goes to a backup. Choose `max_fails` and `fail_timeout` deliberately. The default
+`fail_timeout` of the WebSec API is 1 second; the old one was 10.
 
 An origin without a mode comes out as `mode = ""`, which plan rejects. Set `primary`, `backup` or
 `down`.
 
-The weights of the primary sources of a group must add up to 100 or less, and plan rejects a moved
+The weights of the primary sources of a group must add up to 300 or less, and plan rejects a moved
 group with a larger sum. Fix the weights.
 
 A resource that had no origins has no group at all. Do not add an `import` block for its group: import

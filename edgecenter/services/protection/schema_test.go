@@ -185,7 +185,8 @@ func TestProtectionOriginSchema(t *testing.T) {
 
 	ip := res.Schema[ProtectionOriginSchemaIP]
 	require.True(t, ip.Required)
-	require.True(t, ip.ForceNew)
+	require.False(t, ip.ForceNew)
+	require.NotNil(t, res.CustomizeDiff)
 	require.Nil(t, ip.ValidateFunc)
 	require.Nil(t, ip.ValidateDiagFunc)
 

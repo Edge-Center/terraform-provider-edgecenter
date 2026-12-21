@@ -62,6 +62,7 @@ resource "edgecenter_websec_source_group" "example_com" {
 
 - `description` (String) Description of the group.
 - `use_next` (Boolean) Pass a request on to the next source when the current one fails. Defaults to `true`.
+- `use_next_cases` (Set of String) Failures after which `use_next` passes a request on: `error`, `timeout`, `invalid_header`, `http_403`, `http_404`, `http_429`, `http_500`, `http_502`, `http_503`, `http_504`, and `non_idempotent` to pass on non-idempotent requests too. When it is not set, a new group gets the default list of the API and an existing group keeps its list.
 
 ### Read-Only
 
@@ -78,9 +79,9 @@ Optional:
 
 - `comment` (String) Comment on the source, up to 255 characters.
 - `fail_timeout` (Number) Time in seconds in which `max_fails` failed attempts make the source unavailable, and for which it then stays unavailable, at least 1. Defaults to `1`.
-- `max_fails` (Number) Number of failed attempts within `fail_timeout` after which the source is considered unavailable, at least 1. Defaults to `1`.
+- `max_fails` (Number) Number of failed attempts within `fail_timeout` after which the source is considered unavailable. With `0` the source is never considered unavailable. Defaults to `1`.
 - `mode` (String) `primary`, `backup` (gets requests only when the primary sources fail) or `down` (gets no requests). Defaults to `primary`.
-- `weight` (Number) Weight of the source in load balancing, from 1 to 100. The weights of the primary sources of the group add up to at most 100, so a third primary source with the default weight does not fit. Defaults to `50`.
+- `weight` (Number) Weight of the source in load balancing, from 1 to 300. The weights of the primary sources of the group add up to at most 300. Defaults to `50`.
 
 ## Import
 

@@ -27,12 +27,11 @@ func TestServiceRegistersEveryWebsecName(t *testing.T) {
 	require.Nil(t, Service{}.DataSources())
 }
 
-func TestEveryWebsecAttributeIsEitherConfiguredOrComputed(t *testing.T) {
+func TestOnlyUseNextCasesIsBothConfiguredAndComputed(t *testing.T) {
 	t.Parallel()
 
-	require.Empty(t, websecAttributesWhere(func(attribute *schema.Schema) bool {
-		return attribute.Optional && attribute.Computed
-	}))
+	require.Equal(t, []string{"edgecenter_websec_source_group.use_next_cases"},
+		websecAttributesWhere(func(attribute *schema.Schema) bool { return attribute.Optional && attribute.Computed }))
 }
 
 func TestOnlyTheDomainAndTheParentLinksForceReplacement(t *testing.T) {
